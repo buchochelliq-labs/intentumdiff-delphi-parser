@@ -343,6 +343,23 @@ fn convert_ts(
     Some(builder.build())
 }
 
+/// The tree for empty or whitespace-only input: the grammar's root with no children. The
+/// SDK conformance suite requires a real tree here, not an error envelope.
+fn empty_root(root: tree_sitter::Node<'_>) -> SemanticNode {
+    let (start, end) = (root.start_position(), root.end_position());
+    SemanticNodeBuilder::new(
+        "0",
+        root.kind(),
+        root.kind(),
+        start.row as u32,
+        start.column as u32,
+        end.row as u32,
+        end.column as u32,
+        "",
+    )
+    .build()
+}
+
 fn process_impl(source: &str) -> String {
     let mut parser = tree_sitter::Parser::new();
     let lang = tree_sitter_pascal::LANGUAGE.into();
@@ -356,6 +373,8 @@ fn process_impl(source: &str) -> String {
     let root = tree.root_node();
     match convert_ts(root, source.as_bytes(), "0", None) {
         Some(n) => serde_json::to_string(&n).unwrap_or_else(|e| format!(r#"{{"error":"{}"}}"#, e)),
+        None if source.trim().is_empty() => serde_json::to_string(&empty_root(root))
+            .unwrap_or_else(|e| format!(r#"{{"error":"{}"}}"#, e)),
         None => r#"{"error":"Empty semantic tree"}"#.to_string(),
     }
 }
@@ -412,6 +431,31 @@ export!(DelphiParser);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn compliance_process(source: &str) -> String {
+        DelphiParser::process(source.to_string(), "delphi".to_string(), String::new())
+    }
+
+    fn compliance_detect(filename: &str, content: &str) -> String {
+        DelphiParser::detect_language(filename.to_string(), content.to_string())
+    }
+
+    intentumdiff_plugin_sdk::plugin_compliance_tests! {
+        process: compliance_process,
+        detect_fn: compliance_detect,
+        detect_cases: [
+            ("code.pas", "", "delphi"),
+            ("notes.unrecognised-extension", "", ""),
+        ],
+        grammar_id: "delphi",
+        language_ids: ["delphi"],
+        samples: [
+            &DelphiParser::example("delphi".to_string()).old,
+            &DelphiParser::example("delphi".to_string()).new,
+        ],
+        exported_grammar_id: DelphiParser::grammar_id,
+        exported_language_ids: DelphiParser::language_ids,
+    }
     use crate::exports::intentdiff::plugin::parser::Guest;
     use intentumdiff_plugin_sdk::testing as t;
 
